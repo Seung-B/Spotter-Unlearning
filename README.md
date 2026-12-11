@@ -53,13 +53,15 @@ python -m pip install torch torchvision jupyterlab numpy tqdm umap-learn timm
 jupyter lab
 ```
 
+On the current checkout, remove the imports of the absent `boundary_unlearning` and `mia` modules from `agents/__init__.py` and remove `from agents.adv import FGSM` from the trainer notebook. The CIFAR-10 workflow uses the helpers in `ov_utils.py` and `proto_utils.py`.
+
 ## Class-level unlearning setup
 
 Spotter addresses **class-level unlearning**. Given a pretrained classifier $f_\theta$ and forget-class labels $C_f$, the goal is to obtain $f_{\theta_u}$ with low accuracy on those classes and high accuracy on the remaining classes. The forget set $D_f$ contains the training examples labeled by $C_f$. Spotter updates the model using $D_f$ and perturbations generated from $D_f$. The notebook also loads retained data to evaluate accuracy and prepares a separate retain-only retraining baseline.
 
 ## Over-Unlearning Metric ($\mathrm{OU}@\varepsilon$)
 
-Overall retain accuracy can hide changes near the forget-class boundary. The paper probes this region with perturbed forget examples $A_\varepsilon(D_f)=\{x+\delta : x\in D_f,\ \delta\in\Delta_\varepsilon(x;\theta)\}$ (Eq. 1). Let $p_\theta(x)=\operatorname{softmax}(z_\theta(x))$ and $m_c=\mathbf{1}[c\notin C_f]$. The masked teacher distribution (Eq. 2) is
+Overall retain accuracy can hide changes near the forget-class boundary. The paper probes this region with perturbed forget examples $A_\varepsilon(D_f)=\lbrace x+\delta : x\in D_f,\ \delta\in\Delta_\varepsilon(x;\theta)\rbrace$ (Eq. 1). Let $p_\theta(x)=\mathrm{softmax}(z_\theta(x))$ and $m_c=\mathbf{1}[c\notin C_f]$. The masked teacher distribution (Eq. 2) is
 
 $$
 q_\theta(x)=\frac{m\odot p_\theta(x)}{\sum_c m_c\,p_{\theta,c}(x)}.
