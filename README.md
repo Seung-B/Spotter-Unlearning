@@ -44,6 +44,19 @@ It confirms that $\texttt{Spotter}$ is a practical remedy of the unlearning’s 
 
 ## Settings
 
+The supplied trainer covers ResNet-18 on CIFAR-10. Run from the repository root with a CUDA-enabled PyTorch environment for the notebook's default device settings. CIFAR-10 downloads to `./data`.
+
+```bash
+git clone https://github.com/Seung-B/Spotter-Unlearning.git
+cd Spotter-Unlearning
+python -m pip install torch torchvision jupyterlab numpy tqdm umap-learn timm
+jupyter lab
+```
+
+On the current checkout, remove the imports of the absent `boundary_unlearning` and `mia` modules from `agents/__init__.py` and remove `from agents.adv import FGSM` from the trainer notebook. The CIFAR-10 workflow uses the helpers in `ov_utils.py` and `proto_utils.py`.
+
+## Class-level unlearning setup
+
 Spotter addresses **class-level unlearning**. Given a pretrained classifier $f_\theta$ and forget-class labels $C_f$, the goal is to obtain $f_{\theta_u}$ with low accuracy on those classes and high accuracy on the remaining classes. The forget set $D_f$ contains the training examples labeled by $C_f$. Spotter updates the model using $D_f$ and perturbations generated from $D_f$. The notebook also loads retained data to evaluate accuracy and prepares a separate retain-only retraining baseline.
 
 ## Over-Unlearning Metric ($\mathrm{OU}@\varepsilon$)
@@ -63,7 +76,13 @@ $$
 D\!\left(q_\theta(x'),p_{\theta_u}(x')\right).
 $$
 
-Lower values indicate closer agreement on the perturbed inputs. The notebook uses Jensen–Shannon divergence for evaluation and reports scores separately for PGD and Gaussian perturbations. Use the same original model and perturbation set when comparing methods. See [ov_utils.py](ov_utils.py) and [paper `3.1](https://arxiv.org/pdf/2506.01318#page=3).
+| Paper | Implementation |
+| --- | --- |
+| Eq. (1), perturbed set | [`ov_utils.py`](ov_utils.py#L134) → `create_adversarial_loader_pgd_multi` for PGD and [`create_adversarial_loader_gaussian`](ov_utils.py#L197) for Gaussian noise. Both are called in **Perturbed Set Generation** in [`Spotter.ipynb`](Spotter.ipynb). |
+| Eq. (2), masked softmax | [`ov_utils.py`](ov_utils.py#L30) → `mask_full_target_soft` takes teacher probabilities, zeros every forget-class column, and renormalizes each row. |
+| Eq. (3), mean divergence | [`ov_utils.py`](ov_utils.py#L95) → `compute_divergence_adjusted` computes JS against the unmasked student output and averages over samples. [`compare_unlearning_methods`](ov_utils.py#L127) calls it once per model. |
+
+Lower values indicate closer agreement on the perturbed inputs. The notebook uses Jensen–Shannon divergence for evaluation and reports scores separately for PGD and Gaussian perturbations. Use the same original model and perturbation set when comparing methods. See [ov_utils.py](ov_utils.py) and [paper §3.1](https://arxiv.org/pdf/2506.01318#page=3).
 
 ## Prototypical Relearning Attack (PRA)
 
@@ -80,7 +99,13 @@ $$
 \qquad c\in C_f.
 $$
 
-The backbone and retain-class rows stay fixed. The demo uses five support examples per forget class. Report both forget and retain accuracy after PRA. Lower post-PRA forget accuracy indicates stronger resistance at comparable retained utility. Use the same support split and report $\alpha$ for each model. In the demo, the support examples come from the training split and can overlap the examples used for post-PRA evaluation. Use a disjoint query set for a held-out attack evaluation. The helper modifies its input model in place, so pass a deep copy when preserving the pre-attack model. See [proto_utils.py](proto_utils.py) and [paper `3.2](https://arxiv.org/pdf/2506.01318#page=4).
+| Paper | Implementation |
+| --- | --- |
+| Eq. (4), prototype mean | [`proto_utils.py`](proto_utils.py#L27) → `update_fc_with_prototypes` collects pooled embeddings and computes `torch.stack(flist, dim=0).mean(dim=0)` for each forget class. [`create_attack_loaders`](proto_utils.py#L84) supplies the support loader. |
+| Eqs. (5)–(6), prototype scores | In `update_fc_with_prototypes`, the `metric='cosine'` branch uses the normalized prototype and zero bias. For the paper's squared Euclidean formula with the raw prototype, use `metric='l2', normalize_proto=False`. |
+| Eq. (7), head interpolation | In the same function, `w_new` and `b_new` mix prototype and original head parameters using `alpha`, then write the forget-class rows to `model.fc`. |
+
+The backbone and retain-class rows stay fixed. The demo uses five support examples per forget class. Report both forget and retain accuracy after PRA. Lower post-PRA forget accuracy indicates stronger resistance at comparable retained utility. Use the same support split and report $\alpha$ for each model. In the demo, the support examples come from the training split and can overlap the examples used for post-PRA evaluation. Use a disjoint query set for a held-out attack evaluation. The helper modifies its input model in place, so pass a deep copy when preserving the pre-attack model. See [proto_utils.py](proto_utils.py) and [paper §3.2](https://arxiv.org/pdf/2506.01318#page=4).
 
 ## Spotter objective
 
@@ -104,20 +129,15 @@ $$
 L=\lambda_1 L_u+(1-\lambda_1)L_o+\lambda_2 L_{\mathrm{sim}}.
 $$
 
-See [Spotter.ipynb](Spotter.ipynb) and [paper `4](https://arxiv.org/pdf/2506.01318#page=5).
+| Paper | Implementation |
+| --- | --- |
+| Eqs. (8)–(9), masked distillation | In [`Spotter.ipynb`](Spotter.ipynb) → **Spotter** → training cell, `loss_unlearn` and `adv_loss_unlearn` are the `F.kl_div` calls on clean and PGD-perturbed forget batches, respectively. Both targets come from `mask_full_target_soft`. |
+| Eq. (10), intra-class dispersion | [`ov_utils.py`](ov_utils.py#L39) → `get_features` extracts pooled embeddings, and [`dispersion_loss`](ov_utils.py#L51) computes their mean same-class cosine similarity. The training cell stores the result in `loss_disp`. |
+| Eq. (11), total loss | In the **Spotter** training cell, `loss = lambda_1 * loss_unlearn + (1 - lambda_1) * adv_loss_unlearn + lambda_2 * loss_disp` is the value sent to `loss.backward()`. |
+
+See [Spotter.ipynb](Spotter.ipynb) and [paper §4](https://arxiv.org/pdf/2506.01318#page=5).
 
 ## Run the CIFAR-10 example
-
-The supplied trainer covers ResNet-18 on CIFAR-10. Run from the repository root with a CUDA-enabled PyTorch environment for the notebook's default device settings. CIFAR-10 downloads to `./data`.
-
-```bash
-git clone https://github.com/Seung-B/Spotter-Unlearning.git
-cd Spotter-Unlearning
-python -m pip install torch torchvision jupyterlab numpy tqdm umap-learn timm
-jupyter lab
-```
-
-On the current checkout, remove the imports of the absent `boundary_unlearning` and `mia` modules from `agents/__init__.py` and remove `from agents.adv import FGSM` from the trainer notebook. The CIFAR-10 workflow uses the helpers in `ov_utils.py` and `proto_utils.py`.
 
 1. Open [ResNet18_CIFAR10_Trainer.ipynb](ResNet18_CIFAR10_Trainer.ipynb). Run **Base Trainer** to train on all classes and produce `checkpoints_cifar10/resnet18_cifar10_best.pth`. In **Exclude Trainer**, set `excluded_classes = [0]` to match the demo, then run that section to create `checkpoints_cifar10/resnet18_cifar10_retrain_best.pth`. The latter is the retain-only reference for the optional **Retrain-Eval** section. Run **Base Trainer** again or reload the full dataset before changing the excluded class in the same kernel because **Exclude Trainer** replaces `trainset` with a subset.
 2. Open [Spotter.ipynb](Spotter.ipynb) and run **Setup** and **Perturbed Set Generation**. Set `unlearn_classes` to the labels you intend to forget. To run the optional **Original-Eval** PRA check, pass `deepcopy(model)` to `update_fc_with_prototypes` so the original classifier remains intact for distillation and OU evaluation. Skip **Retrain-Eval** if you did not generate the retain-only checkpoint.
