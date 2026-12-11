@@ -1,6 +1,6 @@
 # Spotter: An Unlearning Framework Against Over-Unlearning and Prototypical Relearning Attacks
 <p align="center">
-Official Implementation of "**Unlearning’s Blind Spots: Over‑Unlearning and Prototypical Relearning Attack**"
+Official implementation of <strong>Unlearning’s Blind Spots: Over-Unlearning and Prototypical Relearning Attack</strong>
 </p>
 
 
@@ -13,9 +13,6 @@ Official Implementation of "**Unlearning’s Blind Spots: Over‑Unlearning and 
   </a>
   <a href="https://icml.cc/virtual/2026/poster/63385" target="_blank">
     <img src="https://img.shields.io/badge/Virtual%20Poster-ICML-4C8EDA?style=flat-square">
-  </a>
-  <a href="LICENSE">
-  <img src="https://img.shields.io/badge/License-MIT-green?style=flat-square">
   </a>
   <img src="https://img.shields.io/github/stars/Seung-B/Spotter-Unlearning?style=social">
 </p>
@@ -47,12 +44,87 @@ It confirms that $\texttt{Spotter}$ is a practical remedy of the unlearning’s 
 
 ## Settings
 
+Spotter addresses **class-level unlearning**. Given a pretrained classifier $f_\theta$ and forget-class labels $C_f$, the goal is to obtain $f_{\theta_u}$ with low accuracy on those classes and high accuracy on the remaining classes. The forget set $D_f$ contains the training examples labeled by $C_f$. Spotter updates the model using $D_f$ and perturbations generated from $D_f$. The notebook also loads retained data to evaluate accuracy and prepares a separate retain-only retraining baseline.
 
-## Over-Unlearning Metric ($OU@\varepsilon$)
+## Over-Unlearning Metric ($\mathrm{OU}@\varepsilon$)
+
+Overall retain accuracy can hide changes near the forget-class boundary. The paper probes this region with perturbed forget examples $A_\varepsilon(D_f)=\{x+\delta : x\in D_f,\ \delta\in\Delta_\varepsilon(x;\theta)\}$ (Eq. 1). Let $p_\theta(x)=\operatorname{softmax}(z_\theta(x))$ and $m_c=\mathbf{1}[c\notin C_f]$. The masked teacher distribution (Eq. 2) is
+
+$$
+q_\theta(x)=\frac{m\odot p_\theta(x)}{\sum_c m_c\,p_{\theta,c}(x)}.
+$$
+
+Masking removes probability mass from the forget classes while preserving the relative probabilities of the retained classes. The metric compares this target with the unlearned model's full probability vector (Eq. 3):
+
+$$
+\mathrm{OU}@\varepsilon =
+\frac{1}{|A_\varepsilon(D_f)|}
+\sum_{x'\in A_\varepsilon(D_f)}
+D\!\left(q_\theta(x'),p_{\theta_u}(x')\right).
+$$
+
+Lower values indicate closer agreement on the perturbed inputs. The notebook uses Jensen–Shannon divergence for evaluation and reports scores separately for PGD and Gaussian perturbations. Use the same original model and perturbation set when comparing methods. See [ov_utils.py](ov_utils.py) and [paper `3.1](https://arxiv.org/pdf/2506.01318#page=3).
 
 ## Prototypical Relearning Attack (PRA)
 
-## Spotter
+PRA tests whether an unlearned model still encodes enough class structure for a few labeled examples to restore a forget class. For class $c$, average the unlearned model's penultimate features over $k$ labeled support examples (Eq. 4):
+
+$$
+p_c=\frac{1}{k}\sum_{i=1}^{k}\phi_{\theta_u}(x_i^{(c)}).
+$$
+
+In the notebook's cosine setting, $(\hat w_c,\hat b_c)=(p_c/\|p_c\|_2,0)$. For squared Euclidean scoring, the paper derives $(\hat w_c,\hat b_c)=(2p_c,-\|p_c\|_2^2)$ (Eqs. 5–6). PRA mixes the prototype parameters into the forget-class rows of the linear head (Eq. 7):
+
+$$
+(w_c^\star,b_c^\star)=(1-\alpha)(w_c^{(u)},b_c^{(u)})+\alpha(\hat w_c,\hat b_c),
+\qquad c\in C_f.
+$$
+
+The backbone and retain-class rows stay fixed. The demo uses five support examples per forget class. Report both forget and retain accuracy after PRA. Lower post-PRA forget accuracy indicates stronger resistance at comparable retained utility. Use the same support split and report $\alpha$ for each model. In the demo, the support examples come from the training split and can overlap the examples used for post-PRA evaluation. Use a disjoint query set for a held-out attack evaluation. The helper modifies its input model in place, so pass a deep copy when preserving the pre-attack model. See [proto_utils.py](proto_utils.py) and [paper `3.2](https://arxiv.org/pdf/2506.01318#page=4).
+
+## Spotter objective
+
+Spotter initializes the student from the original model and uses that original model as a fixed teacher. Define $L_{\mathrm{KD}}(S)$ as the mean masked distillation loss over an input set $S$. The clean term suppresses forget-class outputs on $D_f$, while the perturbed term encourages the student to preserve the teacher's relative retain-class scores near $D_f$ (Eqs. 8–9):
+
+$$
+L_{\mathrm{KD}}(S)=\frac{1}{|S|}\sum_{x\in S}D_{\mathrm{KL}}\!\left(q_\theta(x)\,\|\,p_{\theta_u}(x)\right),
+\qquad L_u=L_{\mathrm{KD}}(D_f),\quad L_o=L_{\mathrm{KD}}(A_\varepsilon(D_f)).
+$$
+
+To weaken the class prototypes exploited by PRA, Spotter minimizes the cosine similarity between distinct embeddings from the same forget class. With $n_c=|D_f^{(c)}|$ and $h_i=\phi_{\theta_u}(x_i)$, the paper averages the pairwise similarity within each class, then averages over classes (Eq. 10):
+
+$$
+L_{\mathrm{sim}}=\frac{1}{|C_f|}\sum_{c\in C_f}
+\frac{1}{n_c(n_c-1)}\sum_{\substack{1\le i,j\le n_c\\i\ne j}}\cos(h_i,h_j).
+$$
+
+The notebook pools all distinct same-class pairs within each minibatch. This gives more weight to classes with more pairs when several classes share a batch. It returns zero for a batch with no valid pairs. The total loss (Eq. 11) is
+
+$$
+L=\lambda_1 L_u+(1-\lambda_1)L_o+\lambda_2 L_{\mathrm{sim}}.
+$$
+
+See [Spotter.ipynb](Spotter.ipynb) and [paper `4](https://arxiv.org/pdf/2506.01318#page=5).
+
+## Run the CIFAR-10 example
+
+The supplied trainer covers ResNet-18 on CIFAR-10. Run from the repository root with a CUDA-enabled PyTorch environment for the notebook's default device settings. CIFAR-10 downloads to `./data`.
+
+```bash
+git clone https://github.com/Seung-B/Spotter-Unlearning.git
+cd Spotter-Unlearning
+python -m pip install torch torchvision jupyterlab numpy tqdm umap-learn timm
+jupyter lab
+```
+
+On the current checkout, remove the imports of the absent `boundary_unlearning` and `mia` modules from `agents/__init__.py` and remove `from agents.adv import FGSM` from the trainer notebook. The CIFAR-10 workflow uses the helpers in `ov_utils.py` and `proto_utils.py`.
+
+1. Open [ResNet18_CIFAR10_Trainer.ipynb](ResNet18_CIFAR10_Trainer.ipynb). Run **Base Trainer** to train on all classes and produce `checkpoints_cifar10/resnet18_cifar10_best.pth`. In **Exclude Trainer**, set `excluded_classes = [0]` to match the demo, then run that section to create `checkpoints_cifar10/resnet18_cifar10_retrain_best.pth`. The latter is the retain-only reference for the optional **Retrain-Eval** section. Run **Base Trainer** again or reload the full dataset before changing the excluded class in the same kernel because **Exclude Trainer** replaces `trainset` with a subset.
+2. Open [Spotter.ipynb](Spotter.ipynb) and run **Setup** and **Perturbed Set Generation**. Set `unlearn_classes` to the labels you intend to forget. To run the optional **Original-Eval** PRA check, pass `deepcopy(model)` to `update_fc_with_prototypes` so the original classifier remains intact for distillation and OU evaluation. Skip **Retrain-Eval** if you did not generate the retain-only checkpoint.
+3. Run **Spotter**. The demo uses batch size 128, 10 epochs of SGD with learning rate `1e-4`, $\lambda_1=0.7$, and $\lambda_2=1$. It writes `checkpoints_cifar10/resnet18_cifar10_Spotter.pth`, then reloads the checkpoint to report train/test forget and retain accuracy, the two OU scores, and post-PRA accuracy.
+4. Read the metrics together. Low forget accuracy measures suppression of the requested classes, high retain accuracy measures preserved utility, and low OU measures agreement with the masked teacher in the forget neighborhood. Compare pre- and post-PRA accuracy to quantify how much the prototype update restores.
+
+The demo passes PGD `epsilon=0.03`, `step_size=0.01` and `num_steps=3`, and uses Gaussian `noise_std=0.01`. Both helpers clip to `[0, 1]`, while the supplied loaders already apply channel normalization. For a pixel-space perturbation budget, generate and clip perturbations on raw `[0, 1]` tensors and apply the model's channel normalization at its input. The notebook includes a CIFAR-100 loading option, which requires matching checkpoints that the supplied CIFAR-10 trainer does not produce.
 
 ## Citation
 ```
